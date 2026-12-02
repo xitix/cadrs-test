@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/app/onshape-desktop"
+APP="$ROOT/app/onshape/desktop"
 
 need_node() {
   command -v node >/dev/null 2>&1 || return 0

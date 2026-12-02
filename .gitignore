@@ -1,7 +1,7 @@
 node_modules/
-app/onshape-desktop/node_modules/
-app/onshape-desktop/dist/
-app/onshape-desktop/bin/cadrs-onshape
+app/onshape/desktop/node_modules/
+app/onshape/desktop/dist/
+app/onshape/desktop/bin/cadrs-onshape
 reports/*
 !reports/.gitkeep
 *.log

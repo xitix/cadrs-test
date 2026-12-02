@@ -16,8 +16,8 @@ of adding each one to the CADRS application.
 ## Layout
 
 ```
-app/onshape-desktop/       Onshape transfer app (Electron UI) — separate from CADRS
-app/onshape-tools/         importer CLI/scripts copied from tools/onshape (no desktop app)
+app/onshape/desktop/       Onshape transfer app (Electron UI) — separate from CADRS
+app/onshape/               importer CLI/scripts copied from tools/onshape (no desktop app)
 host/                      browser host harness using the CADRS `cadrs.api` postMessage API
 adapters/solidcraft/       SolidCraft JSON bridge (STEP-level exchange, external)
 fixtures/                  test documents, e.g. test_filet.cadrs
