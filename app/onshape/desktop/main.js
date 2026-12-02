@@ -429,6 +429,12 @@ async function scrape(ids, refresh) {
 }
 
 function importerCommand() {
+  // This repository does not vendor the 124 MB Rust binary: point the app at a cadrs-onshape
+  // built from a cadrs checkout, or at a release asset.
+  if (process.env.CADRS_ONSHAPE_BIN) {
+    const bin = path.resolve(process.env.CADRS_ONSHAPE_BIN);
+    return { cmd: bin, args: [], cwd: path.dirname(bin) };
+  }
   const exe = ['cadrs-onshape'];
   const candidates = app.isPackaged
     ? [path.join(process.resourcesPath, 'bin', 'cadrs-onshape')]
