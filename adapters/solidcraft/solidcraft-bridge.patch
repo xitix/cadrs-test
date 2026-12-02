@@ -1,0 +1,671 @@
+diff --git a/crates/cadrs_app/src/export_dialog.rs b/crates/cadrs_app/src/export_dialog.rs
+index af5cd643..0ea2ddc8 100644
+--- a/crates/cadrs_app/src/export_dialog.rs
++++ b/crates/cadrs_app/src/export_dialog.rs
+@@ -173,6 +173,7 @@ struct ApiStepExport {
+     pending: Option<PendingJob<Result<Vec<ExportFile>, String>>>,
+     request_id: String,
+     document_key: String,
++    format: crate::web_api::ApiExportFormat,
+     file_name: String,
+     document_id: DocumentId,
+     element_id: ElementId,
+@@ -186,6 +187,35 @@ pub(crate) fn start_api_step_export(
+     world: &mut World,
+     request_id: String,
+     document_key: String,
++) -> Result<(), String> {
++    start_api_export(
++        world,
++        request_id,
++        document_key,
++        crate::web_api::ApiExportFormat::Step,
++    )
++}
++
++#[cfg(target_arch = "wasm32")]
++pub(crate) fn start_api_solidcraft_json_export(
++    world: &mut World,
++    request_id: String,
++    document_key: String,
++) -> Result<(), String> {
++    start_api_export(
++        world,
++        request_id,
++        document_key,
++        crate::web_api::ApiExportFormat::SolidCraftJson,
++    )
++}
++
++#[cfg(target_arch = "wasm32")]
++fn start_api_export(
++    world: &mut World,
++    request_id: String,
++    document_key: String,
++    format: crate::web_api::ApiExportFormat,
+ ) -> Result<(), String> {
+     let active = world
+         .get_resource::<ActiveDocument>()
+@@ -203,11 +233,16 @@ pub(crate) fn start_api_step_export(
+     let document_id = active.doc.id;
+     let element_id = element.id;
+     let expected_features = (!assembly).then(|| element.active_features());
+-    let file_name = format!("{}.step", cadrs_core::export::sanitize(&name));
++    let extension = match format {
++        crate::web_api::ApiExportFormat::Step => "step",
++        crate::web_api::ApiExportFormat::SolidCraftJson => "json",
++    };
++    let file_name = format!("{}.{}", cadrs_core::export::sanitize(&name), extension);
+     world.spawn(ApiStepExport {
+         pending: None,
+         request_id,
+         document_key,
++        format,
+         file_name,
+         document_id,
+         element_id,
+@@ -245,9 +280,10 @@ fn finish_api_step_exports(world: &mut World) {
+                     }
+                     Ok(file.bytes)
+                 });
+-            crate::web_api::respond_step_export(
++            crate::web_api::respond_api_export(
+                 &job.request_id,
+                 &job.document_key,
++                job.format,
+                 result,
+                 &job.file_name,
+             );
+@@ -260,7 +296,16 @@ fn finish_api_step_exports(world: &mut World) {
+         if job.pending.is_some() {
+             continue;
+         }
+-        let (request_id, document_key, document_id, element_id, expected_features, source, frame) = (
++        let (
++            request_id,
++            document_key,
++            document_id,
++            element_id,
++            expected_features,
++            source,
++            frame,
++            format,
++        ) = (
+             job.request_id.clone(),
+             job.document_key.clone(),
+             job.document_id,
+@@ -268,12 +313,14 @@ fn finish_api_step_exports(world: &mut World) {
+             job.expected_features.clone(),
+             job.source.clone(),
+             job.frames,
++            job.format,
+         );
+         if frame >= 1800 {
+             world.despawn(entity);
+-            crate::web_api::respond_step_export(
++            crate::web_api::respond_api_export(
+                 &request_id,
+                 &document_key,
++                format,
+                 Err("Timed out waiting for the active tab to rebuild".into()),
+                 "",
+             );
+@@ -287,9 +334,10 @@ fn finish_api_step_exports(world: &mut World) {
+         }
+         let Some(active) = world.get_resource::<ActiveDocument>() else {
+             world.despawn(entity);
+-            crate::web_api::respond_step_export(
++            crate::web_api::respond_api_export(
+                 &request_id,
+                 &document_key,
++                format,
+                 Err("The active document was closed".into()),
+                 "",
+             );
+@@ -297,9 +345,10 @@ fn finish_api_step_exports(world: &mut World) {
+         };
+         let Some(element) = active.active_element() else {
+             world.despawn(entity);
+-            crate::web_api::respond_step_export(
++            crate::web_api::respond_api_export(
+                 &request_id,
+                 &document_key,
++                format,
+                 Err("The active tab was closed".into()),
+                 "",
+             );
+@@ -307,9 +356,10 @@ fn finish_api_step_exports(world: &mut World) {
+         };
+         if active.doc.id != document_id || element.id != element_id {
+             world.despawn(entity);
+-            crate::web_api::respond_step_export(
++            crate::web_api::respond_api_export(
+                 &request_id,
+                 &document_key,
++                format,
+                 Err("The active document or tab changed during STEP export".into()),
+                 "",
+             );
+@@ -335,9 +385,10 @@ fn finish_api_step_exports(world: &mut World) {
+             Ok(items) if !items.is_empty() => items,
+             Ok(_) => {
+                 world.despawn(entity);
+-                crate::web_api::respond_step_export(
++                crate::web_api::respond_api_export(
+                     &request_id,
+                     &document_key,
++                    format,
+                     Err("The active tab has no parts to export".into()),
+                     "",
+                 );
+@@ -345,7 +396,13 @@ fn finish_api_step_exports(world: &mut World) {
+             }
+             Err(error) => {
+                 world.despawn(entity);
+-                crate::web_api::respond_step_export(&request_id, &document_key, Err(error), "");
++                crate::web_api::respond_api_export(
++                    &request_id,
++                    &document_key,
++                    format,
++                    Err(error),
++                    "",
++                );
+                 continue;
+             }
+         };
+diff --git a/crates/cadrs_app/src/web_api.rs b/crates/cadrs_app/src/web_api.rs
+index 1bec0e00..845601cc 100644
+--- a/crates/cadrs_app/src/web_api.rs
++++ b/crates/cadrs_app/src/web_api.rs
+@@ -42,12 +42,20 @@ struct ActiveApiDocument(Option<(String, DocumentId)>);
+ #[derive(Component)]
+ struct StepImport {
+     request_id: String,
++    response_op: String,
+     document_key: String,
+     file_name: String,
+     data: String,
++    document_name: Option<String>,
+     pending: PendingJob<Result<cadrs_core::import::ImportPlan, String>>,
+ }
+ 
++#[derive(Clone, Copy)]
++pub(crate) enum ApiExportFormat {
++    Step,
++    SolidCraftJson,
++}
++
+ struct Request {
+     id: String,
+     op: String,
+@@ -83,7 +91,10 @@ fn request(value: &JsValue) -> Result<Request, String> {
+         return Err("File name is too long".into());
+     }
+     let bytes = if let Some(value) = property(value, "bytes") {
+-        if !matches!(op.as_str(), "open-cadrs" | "import-step") {
++        if !matches!(
++            op.as_str(),
++            "open-cadrs" | "import-step" | "import-solidcraft-json"
++        ) {
+             return Err("This operation does not accept bytes".into());
+         }
+         if !value.is_instance_of::<ArrayBuffer>() {
+@@ -188,7 +199,13 @@ fn poll_host_requests(world: &mut World) {
+         if import_in_progress
+             && matches!(
+                 parsed.op.as_str(),
+-                "create-new" | "open-cadrs" | "import-step" | "save-cadrs" | "export-step"
++                "create-new"
++                    | "open-cadrs"
++                    | "import-step"
++                    | "import-solidcraft-json"
++                    | "save-cadrs"
++                    | "export-step"
++                    | "export-solidcraft-json"
+             )
+         {
+             respond(
+@@ -284,6 +301,50 @@ fn handle_request(world: &mut World, request: Request) {
+                 document_key: key,
+                 file_name,
+                 data,
++                document_name: None,
++                pending,
++                response_op: op,
++            });
++        }
++        "import-solidcraft-json" => {
++            let Some(bytes) = bytes else {
++                return respond(
++                    &id,
++                    &op,
++                    &key,
++                    Err("Missing SolidCraft JSON bytes".into()),
++                    None,
++                );
++            };
++            let json = match String::from_utf8(bytes) {
++                Ok(json) => json,
++                Err(error) => {
++                    return respond(
++                        &id,
++                        &op,
++                        &key,
++                        Err(format!("SolidCraft JSON must be UTF-8: {error}")),
++                        None,
++                    );
++                }
++            };
++            let imported = match cadrs_core::solidcraft_json::read_step_import(&json) {
++                Ok(imported) => imported,
++                Err(error) => return respond(&id, &op, &key, Err(error), None),
++            };
++            let file_name = safe_file_name(&imported.file_name);
++            let data = imported.step;
++            let pending = cadrs_core::rebuild::exchange::plan_import(
++                ImportFormat::Step,
++                data.as_bytes().to_vec(),
++            );
++            world.spawn(StepImport {
++                request_id: id,
++                response_op: op,
++                document_key: key,
++                file_name,
++                data,
++                document_name: Some(imported.document_name),
+                 pending,
+             });
+         }
+@@ -334,6 +395,18 @@ fn handle_request(world: &mut World, request: Request) {
+                 respond(&id, &op, &key, Err(error), None);
+             }
+         }
++        "export-solidcraft-json" => {
++            if !matches_active_key(world, &id, &op, &key) {
++                return;
++            }
++            if let Err(error) = crate::export_dialog::start_api_solidcraft_json_export(
++                world,
++                id.clone(),
++                key.clone(),
++            ) {
++                respond(&id, &op, &key, Err(error), None);
++            }
++        }
+         _ => respond(
+             &id,
+             &op,
+@@ -415,7 +488,7 @@ fn finish_step_imports(world: &mut World) {
+             Err(error) => {
+                 respond(
+                     &import.request_id,
+-                    "import-step",
++                    &import.response_op,
+                     &import.document_key,
+                     Err(error),
+                     None,
+@@ -435,12 +508,16 @@ fn finish_step_imports(world: &mut World) {
+             how,
+             ImportIds::fresh(),
+         );
++        let mut doc = doc;
++        if let Some(name) = &import.document_name {
++            doc.name.clone_from(name);
++        }
+         match store_new_document(world, doc) {
+             Ok((name, _)) => {
+                 set_active_key(world, import.document_key.clone());
+                 respond(
+                     &import.request_id,
+-                    "import-step",
++                    &import.response_op,
+                     &import.document_key,
+                     Ok(None),
+                     Some(&name),
+@@ -448,7 +525,7 @@ fn finish_step_imports(world: &mut World) {
+             }
+             Err(error) => respond(
+                 &import.request_id,
+-                "import-step",
++                &import.response_op,
+                 &import.document_key,
+                 Err(error),
+                 None,
+@@ -457,20 +534,39 @@ fn finish_step_imports(world: &mut World) {
+     }
+ }
+ 
+-pub(crate) fn respond_step_export(
++pub(crate) fn respond_api_export(
+     request_id: &str,
+     document_key: &str,
++    format: ApiExportFormat,
+     result: Result<Vec<u8>, String>,
+     name: &str,
+ ) {
+-    match result {
+-        Ok(bytes) => respond(
+-            request_id,
++    let (op, file) = match format {
++        ApiExportFormat::Step => (
+             "export-step",
+-            document_key,
+-            Ok(Some((name.into(), "model/step".into(), bytes))),
+-            None,
++            result.map(|bytes| Some((name.into(), "model/step".into(), bytes))),
+         ),
+-        Err(error) => respond(request_id, "export-step", document_key, Err(error), None),
++        ApiExportFormat::SolidCraftJson => (
++            "export-solidcraft-json",
++            result.and_then(|bytes| {
++                let step = String::from_utf8(bytes)
++                    .map_err(|error| format!("STEP export was not UTF-8: {error}"))?;
++                let document_name = Path::new(name)
++                    .file_stem()
++                    .and_then(|stem| stem.to_str())
++                    .unwrap_or("CADRS design");
++                cadrs_core::solidcraft_json::write_step_import(document_name, &step).map(|json| {
++                    Some((
++                        format!("{document_name}.json"),
++                        "application/json".into(),
++                        json.into_bytes(),
++                    ))
++                })
++            }),
++        ),
++    };
++    match file {
++        Ok(file) => respond(request_id, op, document_key, Ok(file), None),
++        Err(error) => respond(request_id, op, document_key, Err(error), None),
+     }
+ }
+diff --git a/crates/cadrs_core/Cargo.toml b/crates/cadrs_core/Cargo.toml
+index ddb3eb67..a9921f00 100644
+--- a/crates/cadrs_core/Cargo.toml
++++ b/crates/cadrs_core/Cargo.toml
+@@ -28,6 +28,7 @@ cadrs_eda.workspace = true
+ cadrs_sheetmetal.workspace = true
+ nalgebra.workspace = true
+ serde.workspace = true
++serde_json.workspace = true
+ uuid.workspace = true
+ ron.workspace = true
+ blake3.workspace = true
+@@ -51,7 +52,6 @@ rustc-hash.workspace = true
+ [dev-dependencies]
+ tempfile = "3"
+ tiny-skia.workspace = true
+-serde_json.workspace = true
+ 
+ # Its own executable is the kernel process it starts (`rebuild::process`), so it has a `main`.
+ [[test]]
+diff --git a/crates/cadrs_core/src/lib.rs b/crates/cadrs_core/src/lib.rs
+index 0157e9dd..b1d874ff 100644
+--- a/crates/cadrs_core/src/lib.rs
++++ b/crates/cadrs_core/src/lib.rs
+@@ -72,6 +72,7 @@ pub mod simulation;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod slicer;
+ pub mod solid;
++pub mod solidcraft_json;
+ pub mod store;
+ pub mod studio;
+ pub mod surfacing;
+diff --git a/crates/cadrs_core/src/solidcraft_json.rs b/crates/cadrs_core/src/solidcraft_json.rs
+new file mode 100644
+index 00000000..f1eb256c
+--- /dev/null
++++ b/crates/cadrs_core/src/solidcraft_json.rs
+@@ -0,0 +1,159 @@
++//! Geometry-only exchange with SolidCraft's plain JSON design format.
++//!
++//! SolidCraft JSON can describe a full parametric timeline. CADRS does not translate those
++//! feature semantics; this adapter handles a design whose sole active feature is SolidCraft's
++//! embedded STEP import, and writes CADRS geometry as the same kind of SolidCraft base feature.
++
++use serde_json::{Value, json};
++
++/// The current SolidCraft document JSON format written by this adapter.
++pub const FORMAT: &str = "solidcraft/21";
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct StepImport {
++    pub document_name: String,
++    pub file_name: String,
++    pub step: String,
++}
++
++/// Reads the embedded STEP from a SolidCraft JSON design with one active Import feature.
++pub fn read_step_import(text: &str) -> Result<StepImport, String> {
++    let document: Value =
++        serde_json::from_str(text).map_err(|error| format!("invalid SolidCraft JSON: {error}"))?;
++    if document.get("format").and_then(Value::as_str) != Some(FORMAT) {
++        return Err(format!("expected SolidCraft JSON format {FORMAT}"));
++    }
++
++    let document_name = document
++        .get("name")
++        .and_then(Value::as_str)
++        .filter(|name| !name.trim().is_empty())
++        .ok_or("SolidCraft JSON has no document name")?
++        .to_owned();
++
++    let features = document
++        .get("features")
++        .and_then(Value::as_array)
++        .ok_or("SolidCraft JSON has no feature timeline")?;
++    if features.len() != 1 {
++        return Err(
++            "only a SolidCraft design with one embedded STEP Import feature is supported".into(),
++        );
++    }
++
++    let feature = &features[0];
++    if feature.get("suppressed").and_then(Value::as_bool) == Some(true)
++        || document
++            .get("marker")
++            .and_then(Value::as_u64)
++            .is_some_and(|marker| marker == 0)
++    {
++        return Err("the SolidCraft STEP Import feature is suppressed or rolled back".into());
++    }
++
++    let kind = feature
++        .get("kind")
++        .ok_or("SolidCraft JSON feature has no kind")?;
++    if kind.get("type").and_then(Value::as_str) != Some("import") {
++        return Err(
++            "only a SolidCraft design with one embedded STEP Import feature is supported".into(),
++        );
++    }
++
++    let file_name = kind
++        .get("file")
++        .and_then(Value::as_str)
++        .filter(|name| !name.is_empty())
++        .ok_or("SolidCraft STEP Import feature has no source file name")?
++        .to_owned();
++    let step = kind
++        .get("step")
++        .and_then(Value::as_str)
++        .filter(|step| !step.trim().is_empty())
++        .ok_or("SolidCraft STEP Import feature has no embedded STEP data")?
++        .to_owned();
++
++    Ok(StepImport {
++        document_name,
++        file_name,
++        step,
++    })
++}
++
++/// Writes STEP geometry as a valid SolidCraft JSON design with an embedded base Import feature.
++pub fn write_step_import(document_name: &str, step: &str) -> Result<String, String> {
++    if document_name.trim().is_empty() {
++        return Err("SolidCraft document name cannot be empty".into());
++    }
++    if step.trim().is_empty() {
++        return Err("STEP data cannot be empty".into());
++    }
++
++    let source_name = format!("{}.step", crate::export::sanitize(document_name));
++    let document = json!({
++        "format": FORMAT,
++        "name": document_name,
++        "units": "mm",
++        "params": [],
++        "features": [{
++            "id": 1,
++            "name": document_name,
++            "kind": {
++                "type": "import",
++                "file": source_name,
++                "step": step
++            }
++        }],
++        "next_id": 2
++    });
++    serde_json::to_string_pretty(&document)
++        .map_err(|error| format!("cannot serialize SolidCraft JSON: {error}"))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const STEP: &str = "ISO-10303-21;\nEND-ISO-10303-21;";
++
++    #[test]
++    fn writes_and_reads_an_embedded_step_design() {
++        let json = write_step_import("Bracket", STEP).unwrap();
++        let value: Value = serde_json::from_str(&json).unwrap();
++        assert_eq!(value["format"], FORMAT);
++        assert_eq!(value["name"], "Bracket");
++        assert_eq!(value["features"][0]["kind"]["type"], "import");
++        assert_eq!(value["features"][0]["kind"]["file"], "Bracket.step");
++
++        assert_eq!(
++            read_step_import(&json).unwrap(),
++            StepImport {
++                document_name: "Bracket".into(),
++                file_name: "Bracket.step".into(),
++                step: STEP.into(),
++            }
++        );
++    }
++
++    #[test]
++    fn refuses_recipe_and_parametric_designs() {
++        let recipe = r#"{"features":[]}"#;
++        assert!(read_step_import(recipe).unwrap_err().contains(FORMAT));
++
++        let parametric = json!({
++            "format": FORMAT,
++            "name": "Bracket",
++            "features": [{
++                "id": 1,
++                "name": "Base",
++                "kind": {"type": "box"}
++            }]
++        })
++        .to_string();
++        assert!(
++            read_step_import(&parametric)
++                .unwrap_err()
++                .contains("one embedded STEP Import feature")
++        );
++    }
++}
+diff --git a/docs/web-wrapper-testing.md b/docs/web-wrapper-testing.md
+index 0c835034..7b02b181 100644
+--- a/docs/web-wrapper-testing.md
++++ b/docs/web-wrapper-testing.md
+@@ -134,9 +134,11 @@ Save this as `host.html` in the directory served on port 5173:
+ <p id="status">Loading CADRS…</p>
+ <button id="new" disabled>Create new CADRS document</button>
+ <button id="step" disabled>Import STEP</button>
++<button id="solidcraft-open" disabled>Import SolidCraft JSON</button>
+ <button id="open" disabled>Open .cadrs</button>
+ <button id="save" disabled>Save .cadrs bytes</button>
+ <button id="export" disabled>Export STEP bytes</button>
++<button id="solidcraft-export" disabled>Export SolidCraft JSON</button>
+ <pre id="result"></pre>
+ <iframe id="cadrs" title="CADRS" style="width:100%;height:75vh;border:0"></iframe>
+ 
+@@ -250,6 +252,16 @@ document.querySelector("#step").onclick = () => run(async () => {
+   });
+ });
+ 
++document.querySelector("#solidcraft-open").onclick = () => run(async () => {
++  const file = await chooseFile(".json");
++  if (!file) return { cancelled: true };
++  const key = newKey();
++  return request("import-solidcraft-json", key, {
++    name: file.name,
++    bytes: await file.arrayBuffer(),
++  });
++});
++
+ document.querySelector("#open").onclick = () => run(async () => {
+   const file = await chooseFile(".cadrs");
+   if (!file) return { cancelled: true };
+@@ -285,6 +297,19 @@ document.querySelector("#export").onclick = () => run(async () => {
+     downloaded: true,
+   };
+ });
++
++document.querySelector("#solidcraft-export").onclick = () => run(async () => {
++  if (!documentKey) throw new Error("Create or open a document first.");
++  const response = await request("export-solidcraft-json", documentKey);
++  download(response.result);
++  return {
++    op: response.op,
++    name: response.result.name,
++    mimeType: response.result.mimeType,
++    bytes: response.result.bytes.byteLength,
++    downloaded: true,
++  };
++});
+ </script>
+ ```
+ 
+@@ -303,6 +328,12 @@ document.querySelector("#export").onclick = () => run(async () => {
+ 5. Save both outputs separately with **Save .cadrs bytes** and **Export STEP bytes**. To verify
+    continued editing, click **Open .cadrs** and choose the saved native file. This reopens the
+    CADRS document with its native edit history.
++6. With a CADRS tab containing parts, click **Export SolidCraft JSON**. The download is a valid
++   SolidCraft plain-JSON design with an embedded STEP Import feature; it transfers geometry, not
++   CADRS feature history. To test the reverse direction, import that file with **Import
++   SolidCraft JSON**. Import accepts the current `solidcraft/21` format when its only active
++   feature is an embedded STEP Import; it reports an error for other feature timelines instead
++   of guessing how to translate them.
+ 
+ Responses echo `requestId`, `op`, and `documentKey`. Success has `ok: true` and `result`; errors
+ have `ok: false` and an `error` message. Export `result` contains `name`, `mimeType`, and `bytes`.
+diff --git a/tools/web/README.md b/tools/web/README.md
+index 317c5307..a61dced7 100644
+--- a/tools/web/README.md
++++ b/tools/web/README.md
+@@ -38,14 +38,22 @@ Supported operations:
+ | `create-new` | `name` (optional) | `documentName` |
+ | `open-cadrs` | `name`, `bytes` | `documentName` |
+ | `import-step` | `name`, `bytes` | `documentName` |
++| `import-solidcraft-json` | `bytes` | `documentName` |
+ | `save-cadrs` | — | `name`, `mimeType`, `bytes` |
+ | `export-step` | — | `name`, `mimeType`, `bytes` |
++| `export-solidcraft-json` | — | `name`, `mimeType`, `bytes` |
+ 
+ `create-new` starts a blank native CADRS document. `import-step` converts a STEP file into a new
+ CADRS document, retaining assembly structure when present. Save its `.cadrs` output and reopen it
+ with `open-cadrs` to continue editing with the CADRS feature history intact. STEP is an
+ interchange/export format and does not preserve that feature history.
+ 
++SolidCraft JSON exchange is geometry-only: `export-solidcraft-json` wraps the active tab's STEP
++export in a SolidCraft plain-JSON design with one embedded Import feature. `import-solidcraft-json`
++accepts that same current-format design shape (one active Import feature with embedded STEP data);
++other SolidCraft feature timelines are refused rather than translated approximately. Keep the
++`.cadrs` package when the CADRS feature history is needed.
++
+ For a host save, request both `save-cadrs` and `export-step` for the same `documentKey`, correlate
+ their responses by `requestId`, and store both outputs as one host-managed document version. The
+ `.cadrs` package is the editable source for future sessions; STEP is for visualization and

@@ -1,0 +1,8 @@
+node_modules/
+app/onshape-desktop/node_modules/
+app/onshape-desktop/dist/
+app/onshape-desktop/bin/cadrs-onshape
+reports/*
+!reports/.gitkeep
+*.log
+.DS_Store
